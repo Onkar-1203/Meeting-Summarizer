@@ -1,0 +1,16 @@
+# Web Framework
+Flask==3.1.0
+Flask-Mail==0.10.0
+
+# AI / ML
+transformers==4.40.0
+torch==2.3.0
+
+# Speech Recognition & Audio
+SpeechRecognition==3.10.4
+PyAudio==0.2.14
+numpy==1.26.4
+scipy==1.13.0
+
+# PDF Generation
+fpdf==1.7.2

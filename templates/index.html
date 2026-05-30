@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Meeting Assistant</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    <h1>Smart Meeting Assistant</h1>
+
+    <div id="controls" class="card-container">
+        <h3>Live Recording Controls</h3>
+
+        <div class="button-group">
+            <button id="startBtn">Start Meeting</button>
+            <button id="stopBtn" disabled>Stop Meeting</button>
+        </div>
+
+        <h3>Export & Share</h3>
+        <div class="button-group">
+            <button id="momTxtBtn" disabled>Download Minutes (TXT)</button>
+            <button id="momPdfBtn" disabled>Download Minutes (PDF)</button>
+        </div>
+
+        <div class="input-group">
+            <input id="emailList" placeholder="Enter emails (comma-separated)..." type="email">
+            <button id="sendMomBtn" disabled>Send via Email</button>
+        </div>
+    </div>
+
+    <div id="sessionOutput">
+        <h3>Session Details</h3>
+        <div id="meetingInfo">
+            <p class="placeholder-text">Ready to record. Click "Start Meeting" to begin.</p>
+        </div>
+    </div>
+
+    <div id="textSummarizer" class="card-container" style="margin-top: 40px;">
+        <h3>Quick Text Summarizer</h3>
+        <p style="margin-bottom: 10px; font-size: 0.9rem;">Paste any long text below to get a quick summary instantly.</p>
+        <textarea id="textInput" rows="6" placeholder="Paste your text here..."></textarea>
+        <button id="summarizeBtn">Summarize Text</button>
+
+        <h4>Summary Result:</h4>
+        <pre id="summaryResult">Your summary will appear here...</pre>
+    </div>
+
+    <script>
+        let sessionId = null;
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const momTxtBtn = document.getElementById('momTxtBtn');
+        const momPdfBtn = document.getElementById('momPdfBtn');
+        const sendMomBtn = document.getElementById('sendMomBtn');
+        const meetingInfo = document.getElementById('meetingInfo');
+
+        function setButtonsState(isRecording) {
+            startBtn.disabled = isRecording;
+            stopBtn.disabled = !isRecording;
+            const isSessionDone = sessionId && !isRecording;
+            momTxtBtn.disabled = !isSessionDone;
+            momPdfBtn.disabled = !isSessionDone;
+            sendMomBtn.disabled = !isSessionDone;
+        }
+
+        startBtn.onclick = function() {
+            fetch('/start_meeting', { method: 'POST' })
+            .then(res => res.json()).then(data => {
+                if (data.session_id) {
+                    sessionId = data.session_id;
+                    meetingInfo.innerHTML = `<p class="status-active"><strong>🔴 Meeting in progress...</strong><br>Session ID: ${sessionId}</p>`;
+                    setButtonsState(true);
+                } else {
+                    meetingInfo.innerHTML = `<p style="color:red;">Failed to start meeting.</p>`;
+                }
+            });
+        };
+
+        stopBtn.onclick = function() {
+            if (!sessionId) return;
+            meetingInfo.innerHTML = `<p>Stopping meeting and processing data... Please wait.</p>`;
+            fetch('/stop_meeting', {
+                method: 'POST',
+                headers: { 'Content-Type':'application/json' },
+                body: JSON.stringify({ session_id: sessionId })
+            }).then(res => res.json()).then(data => {
+                setButtonsState(false);
+                if (data.summary) {
+                    fetchSessionData(sessionId);
+                } else {
+                    meetingInfo.innerText = 'Meeting stopped. No summary available.';
+                }
+            });
+        };
+
+        function fetchSessionData(sessionId) {
+            fetch(`/get_session_data?session_id=${sessionId}`)
+            .then(res => res.json()).then(data => {
+                let topics = data.topics && data.topics.length > 0 ? data.topics.join(', ') : 'None identified';
+
+                // Note: We use the new CSS classes here for the dynamic content
+                let html = `
+                    <div class="summary-header">
+                        <p><strong>Session ID:</strong> ${data.session_id}</p>
+                        <p><strong>Time:</strong> ${data.start_time} (${data.duration})</p>
+                        <p><strong>Topics:</strong> <span class="tag">${topics}</span></p>
+                    </div>
+                    <h4>Executive Summary:</h4>
+                    <pre>${data.summary}</pre>
+                    <h4>Discussion Segments:</h4>
+                `;
+
+                data.segments.forEach((seg, i) => {
+                    html += `<div class="segment">
+                        <div class="segment-header"><strong>Segment ${i+1}</strong> <span style="font-size:0.85em; opacity:0.7">(${seg.start_time})</span></div>
+                        <p><strong>Summary:</strong> ${seg.summary}</p>
+                        <div class="segment-actions">
+                            <a href="/get_audio?session_id=${sessionId}&segment_index=${i}" target="_blank">Download Audio</a>
+                            <details><summary>View Transcript</summary><pre>${seg.text}</pre></details>
+                        </div>
+                    </div>`;
+                });
+                html += `<br><button onclick="window.open('/get_audio?session_id=${sessionId}', '_blank')">Download Full Session Audio (WAV)</button>`;
+                meetingInfo.innerHTML = html;
+            }).catch(err => {
+                meetingInfo.innerHTML = `<p style="color:red;">Error fetching session data.</p>`;
+            });
+        }
+
+        momTxtBtn.onclick = function() {
+            if (!sessionId) return;
+            window.open(`/minutes?session_id=${sessionId}&format=txt`, '_blank');
+        };
+
+        momPdfBtn.onclick = function() {
+            if (!sessionId) return;
+            window.open(`/minutes?session_id=${sessionId}&format=pdf`, '_blank');
+        };
+
+        sendMomBtn.onclick = function() {
+            if (!sessionId) return;
+            const emails = document.getElementById('emailList').value.split(',').map(e => e.trim()).filter(Boolean);
+            if (!emails.length) {
+                alert('Please enter at least one email address.');
+                return;
+            }
+            sendMomBtn.innerText = "Sending...";
+            fetch(`/minutes`, {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ emails: emails, session_id: sessionId })
+            }).then(res => res.json()).then(data => {
+                sendMomBtn.innerText = "Send Minutes via Email";
+                let message = "Request processed.";
+                if (data.sent && data.sent.length) message += `\n\nSuccessfully sent to: ${data.sent.join(', ')}`;
+                if (data.failed && data.failed.length) message += `\n\nFailed to send to: ${JSON.stringify(data.failed)}`;
+                alert(message);
+            });
+        };
+
+        document.getElementById('summarizeBtn').onclick = function() {
+            const textInput = document.getElementById('textInput');
+            const summaryResult = document.getElementById('summaryResult');
+            const textToSummarize = textInput.value;
+            if (!textToSummarize.trim()) {
+                summaryResult.innerText = "Please enter some text to summarize.";
+                return;
+            }
+            summaryResult.innerText = "Summarizing, please wait...";
+            fetch('/summarize_text', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: textToSummarize })
+            })
+            .then(res => res.json())
+            .then(data => {
+                summaryResult.innerText = data.summary || data.error || 'An unknown error occurred.';
+            })
+            .catch(err => {
+                summaryResult.innerText = "Failed to connect to the server.";
+            });
+        };
+    </script>
+</body>
+</html>
